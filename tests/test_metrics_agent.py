@@ -351,19 +351,29 @@ async def test_rows_are_tagged_with_their_source() -> None:
 # ---------------------------------------------------------------------------
 # Instance identity - the double-counting hazard
 # ---------------------------------------------------------------------------
-async def test_single_target_uses_the_real_instance_address() -> None:
-    result = await make_collector(FakePrometheus(full_values())).collect()
-    assert {s.instance for s in result.samples} == {
-        "central-ledger:8000",
-        "quoting-service:8000",
-    }
+async def test_instance_name_survives_a_pod_count_change() -> None:
+    """Regression: the dashboard doubled a service's TPS for two minutes after a scale-out.
+
+    A lone pod's row carried the pod's address and several pods' row an aggregate name, so
+    scaling out or in, or replacing a lone pod, renamed the row. The gateway sums `tps` over
+    every instance seen in the last 120 seconds and counted both names.
+    """
+    names = set()
+    for pods in (["pod-a:8000"], ["pod-a:8000", "pod-b:8000"], ["pod-c:8000"]):
+        prometheus = FakePrometheus(
+            full_values(), up={"central-ledger": 1.0}, instances={"central-ledger": pods}
+        )
+        result = await make_collector(prometheus).collect()
+        names |= {sample.instance for sample in result.samples}
+
+    assert names == {f"central-ledger{AGGREGATE_SUFFIX}"}
 
 
 async def test_multiple_targets_collapse_to_one_aggregate_row() -> None:
     """Guards a silent doubling of reported platform traffic.
 
     The recording rules already sum across instances, and
-    `DashboardRepository.service_health` sums `tps` across a service's instances. One row
+    `DashboardRepository.service_snapshots` sums `tps` across a service's instances. One row
     per replica carrying an already-summed value would multiply traffic by the replica
     count, with nothing anywhere reporting an error.
     """

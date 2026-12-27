@@ -11,7 +11,8 @@ published on the bus comes back out of a consumer group intact.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -20,7 +21,19 @@ from aiops_common.bus import EventBus
 from aiops_common.constants import ANOMALY_FEATURES, TABLE_METRICS, Stream
 from aiops_common.db import Database
 from aiops_common.errors import StorageError
+from aiops_common.promql import PrometheusClient
 from aiops_common.schemas import AnomalyEvent, MetricSample, new_id, utc_now
+from api_gateway.repository import STALE_AFTER_SECONDS, DashboardRepository
+from api_gateway.routes import _build_service_health
+from metrics_agent.collector import (
+    DISCOVERY_QUERY,
+    GAUGE_QUERIES,
+    PROCESS_AGE_QUERY,
+    RESET_QUERY,
+    WINDOW_COVERAGE_QUERY,
+    MetricsCollector,
+)
+from metrics_agent.writer import MetricsWriter
 
 pytestmark = pytest.mark.integration
 
@@ -264,6 +277,66 @@ async def test_latest_view_returns_the_newest_sample(db: Database, instance: str
     )
     assert latest is not None
     assert latest["tps"] == pytest.approx(30.0)
+
+
+class _ScalingPrometheus:
+    """One service whose pod list and TPS the test changes between collection cycles."""
+
+    def __init__(self, service: str) -> None:
+        self.service = service
+        self.pods: list[str] = []
+        self.tps = 0.0
+
+    async def instant(self, query: str, at: datetime | None = None) -> list[dict[str, Any]]:
+        if query == DISCOVERY_QUERY:
+            return [
+                {"labels": {"service": self.service, "instance": pod}, "value": 1.0}
+                for pod in self.pods
+            ]
+        if query in (WINDOW_COVERAGE_QUERY, RESET_QUERY, PROCESS_AGE_QUERY):
+            return []
+        value = self.tps if query == GAUGE_QUERIES["tps"] else 0.5
+        return [{"labels": {"service": self.service}, "value": value}]
+
+
+async def _collect_through_scaling(
+    db: Database, bus: EventBus, service: str, *, newest_age_seconds: int
+) -> dict[str, Any]:
+    """Scale 1 -> 2 -> 1 pods, one real agent cycle each, and return the gateway's row."""
+    prometheus = _ScalingPrometheus(service)
+    collector = MetricsCollector(cast(PrometheusClient, prometheus), interval_seconds=15)
+    writer = MetricsWriter(db, bus)
+    newest = utc_now() - timedelta(seconds=newest_age_seconds)
+    cycles = ((30, ["a:8000"], 15.0), (15, ["a:8000", "b:8000"], 16.0), (0, ["b:8000"], 17.0))
+    for age, pods, tps in cycles:
+        prometheus.pods, prometheus.tps = pods, tps
+        result = await collector.collect(newest - timedelta(seconds=age))
+        assert await writer.write(result.samples) == 1
+
+    snapshots = await DashboardRepository(db).service_snapshots()
+    return next(row for row in snapshots if row["service"] == service)
+
+
+async def test_scaling_does_not_inflate_dashboard_tps(
+    db: Database, bus: EventBus, synthetic_service: str
+) -> None:
+    """Regression: the old and new `instance` names were summed for two minutes."""
+    snapshot = await _collect_through_scaling(db, bus, synthetic_service, newest_age_seconds=0)
+
+    assert snapshot["tps"] == pytest.approx(17.0)
+    assert snapshot["instances"] == 1
+
+
+async def test_service_that_stops_reporting_after_scaling_is_shown_stale(
+    db: Database, bus: EventBus, synthetic_service: str
+) -> None:
+    snapshot = await _collect_through_scaling(
+        db, bus, synthetic_service, newest_age_seconds=STALE_AFTER_SECONDS + 60
+    )
+    health = _build_service_health(snapshot, sparkline=[], open_anomalies=0)
+
+    assert health.status == "stale"
+    assert health.tps == pytest.approx(17.0)
 
 
 async def test_feature_vector_matches_stored_columns(db: Database) -> None:

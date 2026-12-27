@@ -29,10 +29,8 @@ log = get_logger(__name__)
 # pod name; this is the honest equivalent for a service-level aggregate.
 AGENT_SOURCE: Final[str] = "metrics-agent"
 
-# Suffix used when a service has more than one scrape target. The recording rules have
-# already summed across them, so attributing the row to any single instance would be a
-# lie - and the API gateway sums `tps` across instances, so inventing two rows would
-# double-count.
+# Suffix of the `instance` on every row this agent writes, whatever the pod count. The
+# recording rules have already summed across the pods - see `_instance_for`.
 AGGREGATE_SUFFIX: Final[str] = ":aggregate"
 
 
@@ -201,7 +199,7 @@ class MetricsCollector:
 
         samples: list[MetricSample] = []
         incomplete: list[str] = []
-        for service, instance in sorted(up.items()):
+        for service in up:
             # Skip the service rather than record a zero-traffic row.
             #
             # Every `rate()`-based rule needs history behind the evaluation instant, so for
@@ -249,7 +247,7 @@ class MetricsCollector:
                 MetricSample(
                     timestamp=moment,
                     service=service,
-                    instance=instance,
+                    instance=self._instance_for(service),
                     platform=self._platform,
                     request_count=request_count,
                     error_count=error_count,
@@ -306,8 +304,8 @@ class MetricsCollector:
             if "service" in item["labels"] and item["value"] is not None
         }
 
-    async def _discover(self, moment: datetime) -> tuple[dict[str, str], list[str]]:
-        """Return `{service: instance}` for targets that are up, plus the ones that are not.
+    async def _discover(self, moment: datetime) -> tuple[list[str], list[str]]:
+        """Return the services with a target that is up, and those with one that is down.
 
         A service that is down is deliberately *not* given a row of zeros. Writing zeros
         would record "this service handled no traffic and had no errors", which is exactly
@@ -315,8 +313,8 @@ class MetricsCollector:
         the truthful statement: we do not know what happened here.
         """
         results = await self._client.instant(DISCOVERY_QUERY, at=moment)
-        instances: dict[str, list[str]] = {}
-        down: list[str] = []
+        up: set[str] = set()
+        down: set[str] = set()
 
         for item in results:
             labels = item["labels"]
@@ -324,31 +322,25 @@ class MetricsCollector:
             if not service:
                 continue
             if (item["value"] or 0.0) < 1.0:
-                down.append(service)
+                down.add(service)
                 continue
-            instances.setdefault(service, []).append(labels.get("instance", "unknown"))
+            up.add(service)
 
-        up = {
-            service: self._instance_for(service, found) for service, found in instances.items()
-        }
-        return up, sorted(set(down))
+        return sorted(up), sorted(down)
 
     @staticmethod
-    def _instance_for(service: str, instances: list[str]) -> str:
-        """Choose the `instance` value for a service-level row.
+    def _instance_for(service: str) -> str:
+        """The `instance` of a service-level row: the same name whatever the pod count.
 
-        With one scrape target - which is the case for the simulator, and will be for any
-        single-replica deployment - the real target address is used, so a row is traceable
-        back to the thing that produced it.
+        `DashboardRepository.service_snapshots` **sums** `tps` across every `instance` a
+        service reported under in the last 120 seconds. The value here is already a sum over
+        the pods, so a service must only ever appear under one name.
 
-        With several, the recording rules have already summed across them and there is no
-        single honest answer, so the row is marked as an aggregate. This matters because
-        `DashboardRepository.service_health` **sums** `tps` across a service's instances:
-        writing one row per replica while the value is already a sum would multiply the
-        platform's reported traffic by the replica count.
+        This used to be the pod's own address when there was exactly one. Every scale-out,
+        scale-in or replacement of a lone pod then renamed the row, and for two minutes the
+        dashboard added the old name's last reading to the new one: 34.1 TPS shown for
+        central-ledger while Prometheus read 16.
         """
-        if len(instances) == 1:
-            return instances[0]
         return f"{service}{AGGREGATE_SUFFIX}"
 
     def _counts_for(self, *, tps: float, error_ratio: float) -> tuple[int, int]:

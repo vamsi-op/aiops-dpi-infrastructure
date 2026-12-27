@@ -150,9 +150,9 @@ class MetricsWriter:
         """Warn if the seeder is also writing recent rows.
 
         This is worth a dedicated check because the failure is silent and wrong rather than
-        loud and broken. `DashboardRepository.service_health` **sums** `tps` across a
+        loud and broken. `DashboardRepository.service_snapshots` **sums** `tps` across a
         service's instances within a 120-second grace window. The seeder writes
-        `seed-<service>-0`; the agent writes the real scrape target. Both present in the
+        `seed-<service>-0`; the agent writes `<service>:aggregate`. Both present in the
         same window means the dashboard reports roughly double the platform's actual
         traffic, with no error anywhere to explain it.
 
