@@ -84,7 +84,7 @@ export function ServiceDetailPage({ service, onBack }: { service: string; onBack
                   tone={statusTone(health.status)}
                   foot={health.reasons[0] ?? 'all display thresholds nominal'}
                 />
-                <Kpi label="Throughput" value={formatNumber(health.tps, 1)} unit="tps" foot={`${health.instances} instance(s), ${health.replicas} replica(s)`} />
+                <Kpi label="Throughput" value={formatNumber(health.tps, 1)} unit="tps" foot={`${health.replicas} replica(s)`} />
                 <Kpi
                   label="Error rate"
                   value={formatPercent(health.error_ratio, 3)}
@@ -188,7 +188,7 @@ export function ServiceDetailPage({ service, onBack }: { service: string; onBack
                           <tr>
                             <th scope="col">Horizon</th>
                             <th scope="col" className="num">Peak TPS</th>
-                            <th scope="col" className="num">Replicas</th>
+                            <th scope="col" className="num">Simulated replicas</th>
                             <th scope="col">Action</th>
                             <th scope="col" className="num">MAPE</th>
                           </tr>
@@ -207,7 +207,8 @@ export function ServiceDetailPage({ service, onBack }: { service: string; onBack
                                   <Badge tone={scaling.tone}>{scaling.label}</Badge>
                                 </td>
                                 <td className="num">
-                                  {prediction.backtest_mape === null ? '—' : `${formatNumber(prediction.backtest_mape, 1)}%`}
+                                  {/* A fraction from the API (0.014 = 1.4%). */}
+                                  {formatPercent(prediction.backtest_mape, 1)}
                                 </td>
                               </tr>
                             );

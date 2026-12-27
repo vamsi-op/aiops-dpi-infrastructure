@@ -14,7 +14,7 @@ lifecycle, and how to run and read chaos experiments.
 | `restart_on_oom` | Restart the container | Rolling restart of the Deployment | Memory or CPU exhaustion, latency spikes and error bursts confined to one service |
 | `clear_queue_backlog` | Restart to drain the queue; escalates to scale-out if a restart did not help | Same, via the Kubernetes API | Queue backlog, settlement delay |
 | `scale_out_preemptive` | Add one replica (bounded by host headroom) | Scale the Deployment by one, raising an HPA's floor if one owns it; the new pod takes its share of the traffic | A traffic surge (see below), or a forecast peak above capacity |
-| `scale_in_idle` | Remove one replica, never below the minimum | Same | Sustained low traffic |
+| `scale_in_idle` | Remove one replica, never below the minimum | Same | Capacity no longer needed, checked every 30 s (see below) |
 
 ### How a playbook is chosen
 
@@ -38,9 +38,33 @@ A surge is recognised by any of:
 | Connections ≥ 3σ up, queue empty, no latency or error symptom | more callers arriving: a surge in its first minute, usually classified `queue_backlog` |
 | Live TPS ≥ 80 % of the live capacity Prometheus reports | near capacity |
 
+The two 3σ signals are ignored once the 5-minute rate shows the surge but live traffic has stopped
+growing and uses at most `HEALING_SCALE_IN_MAX_LOAD` of current capacity: the surge is over, or it
+already fits. That is the same line scale-in uses, so the two never undo each other.
+
 Live TPS and capacity are read from Prometheus at decision time (`snapshot.live_load`), and every
 decision logs its inputs as `playbook.traffic_check`. A restart is never the answer to a surge: it
 only removes capacity while the service starts.
+
+### Scaling back in
+
+Traffic returning to normal is not an anomaly, so scale-in does not wait for one. Every 30 s
+the engine checks each service that has more than `HEALING_MIN_REPLICAS` replicas and removes
+**one** when all of these hold:
+
+- the **peak** TPS of the last 5 minutes would use at most 60 % of what the remaining replicas
+  can serve (scale-out acts at 80 %; the gap prevents flapping);
+- that window has no gaps in its samples;
+- no incident is open on any service;
+- a forecast for the next hour, if a recent one exists, also fits;
+- neither the service's cooldown nor the scale-in cooldown is running.
+
+It passes the same safety rails and is recorded like any other action. About 35 s later the
+service is checked; if errors or p99 got worse the replica is put back and the service is left
+alone for 30 minutes. A scale-in has its own cooldown, so it never delays the next scale-out.
+
+A replica count raised by hand is also scaled in when idle. To keep more replicas, raise
+`HEALING_MIN_REPLICAS`.
 
 A `service_restart` anomaly — a process that exited and was restarted by Docker or Kubernetes
 with no healing action or deployment to explain it — is never acted on. It opens an incident so

@@ -131,7 +131,7 @@ def check_queries_return_data() -> None:
         fail(f"could not read /queries ({exc})")
         return
 
-    queries = [contract["discovery"], contract["error_ratio"], contract["replicas"]]
+    queries = [contract["discovery"], contract["error_ratio"]]
     queries.extend(contract["gauges"].values())
 
     # Two rules legitimately have data for only one service - only account-lookup-service
@@ -426,9 +426,9 @@ async def check_continuous_aggregate(db: Database) -> None:
 async def check_no_double_counting(db: Database) -> None:
     """Exactly one instance per service inside the gateway's aggregation window.
 
-    `DashboardRepository.service_health` **sums** `tps` across the instances reporting within
+    `DashboardRepository.service_snapshots` **sums** `tps` across the instances reporting within
     120 seconds of a service's newest sample. Three producers can write this table - the
-    agent (`<service>:8000`), the replay tool (`<service>:replay`) and the seeder
+    agent (`<service>:aggregate`), the replay tool (`<service>:replay`) and the seeder
     (`seed-<service>-0`) - and any two of them landing inside that window inflates reported
     platform traffic with no error anywhere to explain it. This is the check that catches it.
     """

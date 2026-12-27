@@ -7,13 +7,18 @@ normalised before they reach the UI.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # `services/api_gateway` is on the path via the `pythonpath` setting in pyproject.toml,
 # which applies to every service rather than being re-implemented per test module.
-from api_gateway import health_rules
+from api_gateway import health_rules, routes
+from api_gateway.live import ConnectionManager
 from api_gateway.repository import DashboardRepository, _json, _num
 
 
@@ -235,3 +240,98 @@ async def test_inject_simulator_fault_mock() -> None:
         )
         assert success is True
         mock_post.assert_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Healing action rows
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("playbook", ["scale_out_preemptive", "scale_in_idle"])
+def test_unrecorded_replica_counts_are_not_invented(playbook: str) -> None:
+    """Regression: a blocked scale-out with no counts was displayed as "1 -> 2"."""
+    cleaned = DashboardRepository._clean_action(
+        {"playbook": playbook, "status": "skipped_cooldown", "parameters": "{}"}
+    )
+    assert cleaned["actual_replicas_before"] is None
+    assert cleaned["actual_replicas_after"] is None
+
+
+def test_recorded_replica_counts_are_kept() -> None:
+    cleaned = DashboardRepository._clean_action(
+        {
+            "playbook": "scale_out_preemptive",
+            "status": "succeeded",
+            "actual_replicas_before": 2,
+            "parameters": '{"actual_replicas_after": 3}',
+        }
+    )
+    assert (cleaned["actual_replicas_before"], cleaned["actual_replicas_after"]) == (2, 3)
+
+
+# ---------------------------------------------------------------------------
+# Starting a chaos experiment
+# ---------------------------------------------------------------------------
+class FakeChaosRepo:
+    def __init__(self) -> None:
+        self.runs: list[dict[str, Any]] = []
+        self.deployments: list[dict[str, Any]] = []
+
+    async def record_chaos_run(self, **run: Any) -> dict[str, Any]:
+        self.runs.append(run)
+        return {**run, "started_at": datetime(2026, 11, 14, 12, 0, tzinfo=UTC)}
+
+    async def record_deployment(self, **deployment: Any) -> None:
+        self.deployments.append(deployment)
+
+
+def _chaos_client(
+    monkeypatch: pytest.MonkeyPatch, *, injected: bool
+) -> tuple[TestClient, FakeChaosRepo, list[dict[str, Any]]]:
+    async def inject(**_kwargs: Any) -> bool:
+        return injected
+
+    monkeypatch.setattr(routes, "_inject_simulator_fault", inject)
+    monkeypatch.setattr(routes, "running_in_kubernetes", lambda: False)
+
+    connections = ConnectionManager()
+    frames: list[dict[str, Any]] = []
+
+    async def capture(message: dict[str, Any]) -> None:
+        frames.append(message)
+
+    monkeypatch.setattr(connections, "broadcast", capture)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    repo = FakeChaosRepo()
+    app.state.repository = repo
+    app.state.connections = connections
+    return TestClient(app), repo, frames
+
+
+def test_failed_injection_is_reported_and_records_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: the run was recorded anyway and later counted as a missed detection."""
+    client, repo, frames = _chaos_client(monkeypatch, injected=False)
+    response = client.post("/api/chaos", json={"experiment": "bad_deploy"})
+
+    assert response.status_code == 502
+    assert "quoting-service" in response.json()["detail"]
+    assert (repo.runs, repo.deployments, frames) == ([], [], [])
+
+
+def test_started_experiment_is_pushed_to_live_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: the route looked up an app.state name that was never set."""
+    client, repo, frames = _chaos_client(monkeypatch, injected=True)
+    response = client.post("/api/chaos", json={"experiment": "cpu_hog"})
+
+    assert response.status_code == 200
+    assert len(repo.runs) == 1
+    assert [frame["type"] for frame in frames] == ["chaos"]
+    # The dashboard's activity feed reads these three from a ChaosRun.
+    data = frames[0]["data"]
+    assert (data["experiment"], data["target_service"], data["status"]) == (
+        "cpu_hog",
+        "account-lookup-service",
+        "running",
+    )

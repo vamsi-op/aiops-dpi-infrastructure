@@ -160,8 +160,8 @@ export function ForecastPage() {
                     <th scope="col" className="num">Current TPS</th>
                     <th scope="col" className="num">Predicted peak</th>
                     <th scope="col">Peak expected</th>
-                    <th scope="col" className="num">Capacity/replica</th>
-                    <th scope="col" className="num">Replicas</th>
+                    <th scope="col" className="num">Capacity/simulated replica</th>
+                    <th scope="col" className="num">Simulated replicas</th>
                     <th scope="col">Recommendation</th>
                     <th scope="col" className="num">MAPE</th>
                   </tr>

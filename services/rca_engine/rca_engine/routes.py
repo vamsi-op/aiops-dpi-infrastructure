@@ -87,9 +87,10 @@ async def list_incidents(
 
     query = """
         SELECT incident_id, opened_at, closed_at, status, severity, platform,
-               title, affected_services, anomaly_ids, hypotheses, ai_summary
+               title, affected_services, anomaly_ids, ai_summary,
+               jsonb_array_length(hypotheses) AS hypothesis_count
         FROM incidents
-        WHERE (:status::text IS NULL OR status = :status)
+        WHERE (CAST(:status AS text) IS NULL OR status = CAST(:status AS text))
         ORDER BY opened_at DESC
         LIMIT :limit
     """
@@ -109,7 +110,7 @@ async def list_incidents(
                 "title": row["title"],
                 "affected_services": row["affected_services"],
                 "anomaly_count": len(row["anomaly_ids"]),
-                "hypothesis_count": len(row["hypotheses"]),
+                "hypothesis_count": row["hypothesis_count"],
                 "ai_summary": row["ai_summary"],
             }
         )

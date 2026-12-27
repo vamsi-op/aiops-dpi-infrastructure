@@ -72,7 +72,9 @@ Turns Prometheus series into one normalised `MetricSample` per service every 15 
 
 - **Reads** the `dpi:*` recording rules (`infra/prometheus/rules/`) and discovers services from
   `up`.
-- **Writes** `service_metrics` and publishes to `aiops.metrics`.
+- **Writes** `service_metrics` and publishes to `aiops.metrics`. `replicas` is the number of
+  pods (or containers) answering scrapes. `dpi:replicas` is different: the replicas those pods
+  *simulate*, used for capacity and for the forecast's recommendations.
 - Skips a service until its 5-minute rate window is at least 95 % covered, so a just-started
   service never reports a misleading partial rate. Coverage is added up across pods, so a
   rolling restart (old pod, then its replacement) does not blind the agent.
@@ -184,6 +186,8 @@ the playbooks and rails.
   evidence (`feature_snapshot`, `feature_deviations`).
 - **Decides on live load.** At decision time it reads the service's instantaneous TPS and capacity
   from Prometheus, so a traffic surge is scaled out rather than restarted.
+- **Gives capacity back.** Every 30 s it removes one replica from a service whose sustained load
+  the remaining replicas can carry comfortably (`scale_in.py`).
 - **Executors.** Docker SDK under Compose; the Kubernetes API in a cluster (rolling restart,
   scaling that respects an HPA, `rollout undo` to the previous ReplicaSet). Selected by
   `HEALING_EXECUTOR` (`auto` picks Kubernetes inside a pod).

@@ -56,6 +56,8 @@ async def config(request: Request) -> dict[str, Any]:
         "docker_socket": settings.healing.docker_socket,
         "min_replicas": settings.healing.min_replicas,
         "max_replicas": settings.healing.max_replicas,
+        "scale_in_idle_seconds": settings.healing.scale_in_idle_seconds,
+        "scale_in_max_load": settings.healing.scale_in_max_load,
         "replica_memory_limit_mb": settings.healing.replica_memory_limit_mb,
         "replica_cpu_limit": settings.healing.replica_cpu_limit,
         "min_available_ram_mb": settings.healing.min_available_ram_mb,
@@ -95,7 +97,7 @@ async def list_actions(
                actual_replicas_before, actual_replicas_after, simulated_replicas_after,
                result_message
         FROM healing_actions
-        WHERE (:status::text IS NULL OR status = :status)
+        WHERE (CAST(:status AS text) IS NULL OR status = CAST(:status AS text))
         ORDER BY created_at DESC
         LIMIT :limit
     """
