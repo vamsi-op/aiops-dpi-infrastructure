@@ -189,7 +189,9 @@ def run_scenario(gw: Gateway, name: str) -> Score:
     actions = [
         a
         for a in gw.get("/actions", hours=2, limit=500)
-        if _ts(a["created_at"]) >= start and not a["status"].startswith("skipped")
+        if _ts(a["created_at"]) >= start
+        and not a["status"].startswith("skipped")
+        and a["playbook"] != "scale_in_idle"  # housekeeping, not a response to the fault
     ]
     on_target = sorted(
         (a for a in actions if a["target_service"] == target), key=lambda a: a["created_at"]

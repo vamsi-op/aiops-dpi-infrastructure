@@ -15,6 +15,8 @@ from aiops_common.db import Database
 from aiops_common.log import get_logger
 from aiops_common.promql import PrometheusClient
 
+from .scale_in import SustainedLoad
+
 log = get_logger(__name__)
 
 
@@ -25,6 +27,14 @@ log = get_logger(__name__)
 # threshold, so two decisions a second apart disagreed. Capacity is what the pods export.
 LIVE_TPS_QUERY = 'sum by (service) (irate(dpi_transaction_total{{service="{service}"}}[1m]))'
 LIVE_CAPACITY_QUERY = 'dpi:capacity_tps{{service="{service}"}}'
+# TPS over a window, for scale-in. Sampled every 15 s, the scrape interval.
+WINDOW_STEP_SECONDS = 15
+WINDOW_TPS = (
+    'sum by (service) (rate(dpi_transaction_total{{service="{service}"}}[1m]))'
+    "[{seconds}s:{step}s]"
+)
+# Share of the window that must have samples before it counts as observed.
+MIN_WINDOW_COVERAGE = 0.9
 
 
 class MetricSnapshot:
@@ -52,6 +62,30 @@ class MetricSnapshot:
         if capacity > 0:
             live["capacity_tps"] = capacity
         return live
+
+    async def sustained_load(self, service: str, seconds: int) -> SustainedLoad | None:
+        """Peak TPS over the last `seconds` and current capacity.
+
+        None when Prometheus cannot answer or the window has gaps (it restarted, or the
+        service was not scraped): a missing stretch may be exactly where the traffic was.
+        """
+        if self.prometheus is None:
+            return None
+        window = WINDOW_TPS.format(service=service, seconds=seconds, step=WINDOW_STEP_SECONDS)
+        try:
+            samples = await self.prometheus.scalar(f"count_over_time({window})", 0.0)
+            peak = await self.prometheus.scalar(f"max_over_time({window})", -1.0)
+            capacity = await self.prometheus.scalar(
+                LIVE_CAPACITY_QUERY.format(service=service), -1.0
+            )
+        except Exception as exc:  # noqa: BLE001 - no answer means no scale-in
+            log.warning("snapshot.sustained_load_failed", service=service, error=str(exc))
+            return None
+        if samples < MIN_WINDOW_COVERAGE * seconds / WINDOW_STEP_SECONDS:
+            return None
+        if peak < 0 or capacity <= 0:
+            return None
+        return SustainedLoad(peak_tps=peak, capacity_tps=capacity)
 
     async def capture(
         self,

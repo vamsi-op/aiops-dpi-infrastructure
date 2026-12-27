@@ -244,6 +244,15 @@ class HealingSettings(BaseSettings):
     # Scaling limits & resource thresholds
     min_replicas: int = Field(default=1, alias="HEALING_MIN_REPLICAS")
     max_replicas: int = Field(default=3, alias="HEALING_MAX_REPLICAS")
+    # A replica is removed once the peak TPS over the last `scale_in_idle_seconds` would use at
+    # most `scale_in_max_load` of the capacity left without it. Keep the share well below the
+    # 80 % at which the engine scales out, or the count flaps.
+    scale_in_idle_seconds: int = Field(
+        default=300, ge=60, le=3600, alias="HEALING_SCALE_IN_IDLE_SECONDS"
+    )
+    scale_in_max_load: float = Field(
+        default=0.6, gt=0.0, le=0.75, alias="HEALING_SCALE_IN_MAX_LOAD"
+    )
     max_attempts_per_incident: int = Field(default=2, alias="HEALING_MAX_ATTEMPTS_PER_INCIDENT")
     global_max_containers: int = Field(default=20, alias="HEALING_GLOBAL_MAX_CONTAINERS")
     failure_cooldown_seconds: int = Field(default=120, alias="HEALING_FAILURE_COOLDOWN_SECONDS")
