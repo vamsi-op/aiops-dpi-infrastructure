@@ -136,10 +136,20 @@ def run_scenario(gw: Gateway, name: str) -> Score:
     if not wait_until_quiet(gw):
         score.notes.append("platform never went quiet; ran anyway")
 
-    run = gw.post(
-        "/chaos",
-        {"experiment": experiment, "target_service": target, "duration_seconds": FAULT_SECONDS},
-    )
+    try:
+        run = gw.post(
+            "/chaos",
+            {
+                "experiment": experiment,
+                "target_service": target,
+                "duration_seconds": FAULT_SECONDS,
+            },
+        )
+    except urllib.error.HTTPError as exc:
+        # 502: the fault could not be injected, so there is nothing to measure.
+        score.notes.append(f"not started: gateway answered {exc.code}")
+        print(f"    not started: gateway answered {exc.code}", flush=True)
+        return score
     start = _ts(run["started_at"])
     score.started_at = run["started_at"]
     print(f"    injected at {start:%H:%M:%S} (run {run['run_id']})", flush=True)

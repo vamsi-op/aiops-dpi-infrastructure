@@ -560,16 +560,8 @@ class DashboardRepository:
             if row.get("actual_replicas_after") is not None
             else params.get("actual_replicas_after")
         )
-        if row.get("playbook") == "scale_out_preemptive":
-            if row["actual_replicas_before"] is None:
-                row["actual_replicas_before"] = 1
-            if row["actual_replicas_after"] is None:
-                row["actual_replicas_after"] = 2
-        elif row.get("playbook") == "scale_in_idle":
-            if row["actual_replicas_before"] is None:
-                row["actual_replicas_before"] = 2
-            if row["actual_replicas_after"] is None:
-                row["actual_replicas_after"] = 1
+        # Counts nobody recorded stay None and the UI shows a dash. Never fill in a typical
+        # 1 -> 2: most actions without counts were blocked, and scaled nothing.
         row["simulated_replicas_after"] = (
             row.get("simulated_replicas_after")
             if row.get("simulated_replicas_after") is not None

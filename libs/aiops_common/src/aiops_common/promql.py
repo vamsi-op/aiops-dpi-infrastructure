@@ -13,7 +13,7 @@ from typing import Any, Self
 import httpx
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -25,10 +25,29 @@ from .schemas import utc_now
 
 log = get_logger(__name__)
 
+
+def _is_transient(exc: BaseException) -> bool:
+    """Whether trying the same query again could plausibly succeed.
+
+    Judged on the httpx error behind the `UpstreamQueryError` that `_get` raises: tenacity
+    only ever sees the converted error, so matching on httpx types here never retried.
+
+    Timeouts are not retried. A query that used up its full timeout would take three times
+    as long, and the metrics agent has to finish a cycle every 15 seconds. A 4xx is a bad
+    query, which stays bad.
+    """
+    cause = exc.__cause__
+    if isinstance(cause, httpx.HTTPStatusError):
+        return cause.response.status_code >= 500
+    return isinstance(cause, httpx.TransportError) and not isinstance(
+        cause, httpx.TimeoutException
+    )
+
+
 _RETRY: dict[str, Any] = {
     "stop": stop_after_attempt(3),
     "wait": wait_exponential(multiplier=0.4, max=3),
-    "retry": retry_if_exception_type((httpx.TransportError, httpx.HTTPStatusError)),
+    "retry": retry_if_exception(_is_transient),
     "reraise": True,
 }
 

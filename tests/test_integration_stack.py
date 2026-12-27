@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -21,6 +23,8 @@ from aiops_common.constants import ANOMALY_FEATURES, TABLE_METRICS, Stream
 from aiops_common.db import Database
 from aiops_common.errors import StorageError
 from aiops_common.schemas import AnomalyEvent, MetricSample, new_id, utc_now
+from healing_engine.routes import list_actions
+from rca_engine.routes import list_incidents
 
 pytestmark = pytest.mark.integration
 
@@ -277,6 +281,50 @@ async def test_feature_vector_matches_stored_columns(db: Database) -> None:
     }
     missing = set(ANOMALY_FEATURES) - columns
     assert not missing, f"features with no column: {sorted(missing)}"
+
+
+async def test_incident_list_runs_and_counts_hypotheses(db: Database) -> None:
+    """The query parses, filters by status, and counts hypotheses rather than JSON characters."""
+    incident_id = new_id("itest")
+    await db.execute(
+        """
+        INSERT INTO incidents (incident_id, status, hypotheses)
+        VALUES (:id, 'acknowledged', CAST(:hypotheses AS jsonb))
+        """,
+        {"id": incident_id, "hypotheses": '[{"target": "a"}, {"target": "b"}]'},
+    )
+    try:
+        state = SimpleNamespace(incident_manager=SimpleNamespace(db=db))
+        request: Any = SimpleNamespace(app=SimpleNamespace(state=state))
+        listed = (await list_incidents(request, limit=200))["incidents"]
+        filtered = (await list_incidents(request, limit=200, status="open"))["incidents"]
+    finally:
+        await db.execute("DELETE FROM incidents WHERE incident_id = :id", {"id": incident_id})
+
+    row = next(item for item in listed if item["incident_id"] == incident_id)
+    assert row["hypothesis_count"] == 2
+    assert incident_id not in [item["incident_id"] for item in filtered]
+
+
+async def test_healing_action_list_runs_and_filters(db: Database) -> None:
+    action_id = new_id("itest")
+    await db.execute(
+        """
+        INSERT INTO healing_actions (action_id, playbook, target_service, status)
+        VALUES (:id, 'restart_on_oom', 'itest', 'skipped_cooldown')
+        """,
+        {"id": action_id},
+    )
+    try:
+        state = SimpleNamespace(engine=SimpleNamespace(db=db))
+        request: Any = SimpleNamespace(app=SimpleNamespace(state=state))
+        listed = (await list_actions(request, limit=200))["actions"]
+        filtered = (await list_actions(request, limit=200, status="failed"))["actions"]
+    finally:
+        await db.execute("DELETE FROM healing_actions WHERE action_id = :id", {"id": action_id})
+
+    assert action_id in [item["action_id"] for item in listed]
+    assert action_id not in [item["action_id"] for item in filtered]
 
 
 # ---------------------------------------------------------------------------

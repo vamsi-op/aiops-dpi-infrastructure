@@ -95,7 +95,7 @@ async def list_actions(
                actual_replicas_before, actual_replicas_after, simulated_replicas_after,
                result_message
         FROM healing_actions
-        WHERE (:status::text IS NULL OR status = :status)
+        WHERE (CAST(:status AS text) IS NULL OR status = CAST(:status AS text))
         ORDER BY created_at DESC
         LIMIT :limit
     """

@@ -5,8 +5,8 @@
  * full of green tiles proves nothing; "we broke it deliberately and the platform noticed
  * in 38 seconds and fixed it in 2 minutes 41" is evidence.
  *
- * The experiment launcher is wired to the gateway now and reports the 501 it currently
- * returns, so the contract is visible before module 9 fills it in.
+ * If the gateway could not inject the fault it answers 502 and records no run; the launcher
+ * shows its message instead of listing an experiment that never started.
  */
 
 import { useState } from 'react';
