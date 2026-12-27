@@ -869,6 +869,53 @@ async def test_more_clients_with_an_empty_queue_is_a_surge_not_a_backlog():
     assert playbook != PlaybookName.SCALE_OUT_PREEMPTIVE
 
 
+def test_a_surge_named_after_its_cpu_scales_out():
+    """Regression, with the values measured live: a 3x spike moved CPU a little more than
+    connections, was named cpu_saturation at 48 % CPU, and the service was restarted."""
+    surge = AnomalyEvent(
+        anomaly_id="anom-cpu-surge",
+        detected_at=datetime.now(UTC),
+        service="central-ledger",
+        severity=Severity.CRITICAL,
+        score=0.99,
+        contributing_features=["cpu_utilisation_ratio", "active_connections"],
+        kind=AnomalyKind.CPU_SATURATION,
+        feature_snapshot={"tps": 13.48, "queue_depth": 0.0, "cpu_utilisation_ratio": 0.483},
+        feature_deviations={
+            "tps": 0.58,
+            "active_connections": 6.12,
+            "cpu_utilisation_ratio": 6.22,
+        },
+    )
+    snapshot = {"tps": 17.91, "capacity_tps": 60.0, "cpu_utilisation_ratio": 0.381}
+    playbook, params = PlaybookRegistry.select_playbook(surge, snapshot=snapshot)
+    assert playbook == PlaybookName.SCALE_OUT_PREEMPTIVE
+    assert "no_action" not in params
+
+
+@pytest.mark.parametrize(
+    ("connections", "tps_sigma", "why"),
+    [
+        (-0.4, 0.0, "a CPU fault at normal traffic, as measured"),
+        (6.0, 4.0, "a CPU fault during a surge the service already carries"),
+    ],
+)
+def test_a_cpu_fault_is_still_restarted(connections, tps_sigma, why):
+    fault = _surge(
+        kind=AnomalyKind.CPU_SATURATION,
+        feature_snapshot={"tps": 14.0, "queue_depth": 0.0, "cpu_utilisation_ratio": 0.78},
+        feature_deviations={
+            "tps": tps_sigma,
+            "active_connections": connections,
+            "cpu_utilisation_ratio": 34.2,
+        },
+    )
+    playbook, _ = PlaybookRegistry.select_playbook(
+        fault, snapshot={"tps": 14.0, "capacity_tps": 60.0, "cpu_utilisation_ratio": 0.78}
+    )
+    assert playbook == PlaybookName.RESTART_ON_OOM, why
+
+
 def _surge(**overrides) -> AnomalyEvent:
     """A surge as the 5-minute rate reports it: 16.1 TPS, 3.3 sigma above normal."""
     fields = {

@@ -207,10 +207,19 @@ class PlaybookRegistry:
         # second apart, restarted on the first reading and chose scale-out on the second.
         deviations = anomaly.feature_deviations or {}
         observed = anomaly.feature_snapshot or {}
+        connections_sigma = float(deviations.get("active_connections", 0.0))
+        cpu_sigma = float(deviations.get("cpu_utilisation_ratio", 0.0))
+        # The extra callers also raise CPU, and whichever moved more names the anomaly -
+        # observed: a 3x spike at +6.2 sigma CPU, +6.1 connections and 48 % CPU was restarted
+        # as "resource exhaustion". A CPU fault moves CPU alone (+34 against -0.4).
+        named_after_arrivals = kind == AnomalyKind.QUEUE_BACKLOG or (
+            kind == AnomalyKind.CPU_SATURATION
+            and cpu_sigma <= CPU_PER_CONNECTION_SIGMA * connections_sigma
+        )
         arrival_surge = (
-            kind == AnomalyKind.QUEUE_BACKLOG
+            named_after_arrivals
             and float(observed.get("queue_depth", 0.0)) < 1.0
-            and float(deviations.get("active_connections", 0.0)) >= TRAFFIC_SURGE_SIGMA
+            and connections_sigma >= TRAFFIC_SURGE_SIGMA
             and all(
                 float(deviations.get(symptom, 0.0)) < TRAFFIC_SURGE_SIGMA
                 for symptom in ("error_ratio", "latency_p50_seconds", "latency_p99_seconds")
@@ -237,7 +246,8 @@ class PlaybookRegistry:
             recent_tps=round(recent_tps, 2),
             capacity_tps=round(capacity, 1),
             tps_sigma=round(tps_sigma, 2),
-            connections_sigma=deviations.get("active_connections"),
+            connections_sigma=connections_sigma,
+            cpu_sigma=cpu_sigma,
             queue_depth=observed.get("queue_depth"),
             traffic_jump=traffic_jump,
             arrival_surge=arrival_surge,
@@ -353,6 +363,8 @@ def _all_dependencies(service: str) -> set[str]:
 # Traffic this many sigma above its baseline for the hour is a surge whatever the anomaly is
 # named after (see select_playbook, case A).
 TRAFFIC_SURGE_SIGMA = 3.0
+# Up to this many times the connections' sigma, a rise in CPU is explained by the extra callers.
+CPU_PER_CONNECTION_SIGMA = 2.0
 # Live 1-minute TPS this many times the anomaly's 5-minute TPS is a sudden surge (case A).
 # A surge is detected early on its gauges, while it is still ramping: measured 1.5x at
 # detection for a 3x spike (14.96 vs 9.96). Ordinary traffic stays under ~1.27x (the random

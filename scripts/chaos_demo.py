@@ -13,8 +13,8 @@ Healing must be enabled (HEALING_ENABLED=true) for remediation to happen; otherw
 scorecard shows detection and RCA only.
 
 Usage:
-    python scripts/chaos_demo.py                      # all three scenarios
-    python scripts/chaos_demo.py --scenario cascade   # one of: oom, cascade, bad_deploy
+    python scripts/chaos_demo.py                      # all four scenarios
+    python scripts/chaos_demo.py --scenario cascade   # one of: oom, cascade, bad_deploy, surge
     python scripts/chaos_demo.py --gateway http://<vm>:8080 --json
 """
 
@@ -40,6 +40,16 @@ SCENARIOS: dict[str, tuple[str, str, str]] = {
         "blame the slow dependency, restart it, open its callers' circuit breakers",
     ),
     "bad_deploy": ("bad_deploy", "ml-api-adapter", "blame the deployment and roll it back"),
+    "surge": ("traffic_spike", "central-ledger", "add a replica, not restart the service"),
+}
+
+# The playbooks that count as the right answer. Remediated is not enough: a surge answered with
+# a restart ends the fault too, because the simulated fault lives in the restarted process.
+RIGHT_PLAYBOOKS: dict[str, set[str]] = {
+    "oom": {"restart_on_oom"},
+    "cascade": {"restart_on_oom", "clear_queue_backlog"},  # both restart the root
+    "bad_deploy": {"rollback_bad_deploy"},
+    "surge": {"scale_out_preemptive"},
 }
 
 FAULT_SECONDS = 300
@@ -199,6 +209,8 @@ def run_scenario(gw: Gateway, name: str) -> Score:
     if on_target:
         score.playbook = on_target[0]["playbook"]
         score.action_status = on_target[0]["status"]
+        if score.playbook not in RIGHT_PLAYBOOKS[name]:
+            score.notes.append(f"wrong action: {score.playbook} (expected: {expected})")
     score.side_effects = [
         f"{a['playbook']} on {a['target_service']} ({a['status']})"
         for a in actions
@@ -206,6 +218,15 @@ def run_scenario(gw: Gateway, name: str) -> Score:
         and a["playbook"] != "circuit_break_cascade"  # breakers on callers are the fix itself
     ]
     return score
+
+
+def passed(score: Score) -> bool:
+    """Remediated, by the right playbook, without touching any other service."""
+    return (
+        score.remediate_s is not None
+        and score.playbook in RIGHT_PLAYBOOKS[score.scenario]
+        and not score.side_effects
+    )
 
 
 def _fmt(value: float | None) -> str:
@@ -252,8 +273,7 @@ def main() -> int:
     print_scorecard(scores)
     if args.json:
         print(json.dumps([asdict(s) for s in scores], indent=2))
-    failed = [s for s in scores if s.remediate_s is None or s.side_effects]
-    return 1 if failed else 0
+    return 0 if all(passed(s) for s in scores) else 1
 
 
 if __name__ == "__main__":
