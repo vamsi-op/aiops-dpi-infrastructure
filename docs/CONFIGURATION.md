@@ -68,6 +68,8 @@ Do not change them to container names.
 | `HEALING_EXECUTOR` | `auto` | `docker`, `kubernetes`, or `auto` (Kubernetes when running in a pod) |
 | `K8S_NAMESPACE` / `K8S_ROLLOUT_TIMEOUT_SECONDS` | `aiops` / `90` | Namespace the executor may act in; rollout wait |
 | `HEALING_MIN_REPLICAS` / `HEALING_MAX_REPLICAS` | `1` / `3` | Scaling bounds |
+| `HEALING_SCALE_IN_IDLE_SECONDS` | `300` | How long load must have been low before a replica is removed |
+| `HEALING_SCALE_IN_MAX_LOAD` | `0.6` | Largest share of the remaining capacity that the window's peak may use. Scale-out acts at 0.8; keep a gap |
 | `HEALING_GLOBAL_MAX_CONTAINERS` | `20` | Compose only: refuse to scale beyond this many containers on the host |
 | `SCALE_MIN_AVAILABLE_RAM_MB` / `SCALE_MAX_HOST_CPU_PERCENT` | `256` / `85` | Compose only: host headroom required before scaling out |
 | `REPLICA_MEMORY_LIMIT_MB` / `REPLICA_CPU_LIMIT` | `256` / `0.40` | Compose only: limits applied to added replicas |

@@ -21,7 +21,7 @@ const PLAYBOOK_DESCRIPTIONS: Record<string, string> = {
   circuit_break_cascade: 'Open a circuit breaker on a failing dependency path to stop a cascade spreading upstream.',
   rollback_bad_deploy: 'Revert to the previous version when errors correlate with a recent deployment.',
   scale_out_preemptive: 'Add replicas ahead of a forecast peak, rather than after a queue has formed.',
-  scale_in_idle: 'Remove replicas when forecast load no longer justifies them.',
+  scale_in_idle: 'Remove a replica once the remaining ones can comfortably carry the recent peak load.',
   clear_queue_backlog: 'Drain or redistribute a backed-up work queue.',
 };
 

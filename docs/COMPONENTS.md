@@ -184,6 +184,8 @@ the playbooks and rails.
   evidence (`feature_snapshot`, `feature_deviations`).
 - **Decides on live load.** At decision time it reads the service's instantaneous TPS and capacity
   from Prometheus, so a traffic surge is scaled out rather than restarted.
+- **Gives capacity back.** Every 30 s it removes one replica from a service whose sustained load
+  the remaining replicas can carry comfortably (`scale_in.py`).
 - **Executors.** Docker SDK under Compose; the Kubernetes API in a cluster (rolling restart,
   scaling that respects an HPA, `rollout undo` to the previous ReplicaSet). Selected by
   `HEALING_EXECUTOR` (`auto` picks Kubernetes inside a pod).

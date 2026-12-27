@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from aiops_common.config import get_settings
 from aiops_common.constants import (
     AnomalyKind,
     PlaybookName,
@@ -215,6 +216,19 @@ class PlaybookRegistry:
                 for symptom in ("error_ratio", "latency_p50_seconds", "latency_p99_seconds")
             )
         )
+        # A surge the 5-minute rate reports, but that current capacity already carries and that
+        # is not growing. Either it is over and the average has not caught up, or it is steady
+        # and fits. Scale-in uses the same share of capacity, so adding a replica here would
+        # only have it removed again - observed: scaled in after a spike, and scaled out 55 s
+        # later on the tail of the average, with live traffic back to normal. A forecast is
+        # exempt: it is about traffic that has not arrived.
+        max_load = get_settings().healing.scale_in_max_load
+        absorbed = (
+            (kind == AnomalyKind.TRAFFIC_SURGE or tps_sigma >= TRAFFIC_SURGE_SIGMA)
+            and FORECAST_FEATURE not in anomaly.contributing_features
+            and 0 < tps <= max_load * capacity
+            and tps <= STEADY_TRAFFIC_RATIO * recent_tps
+        )
         log.info(
             "playbook.traffic_check",
             service=anomaly.service,
@@ -227,8 +241,18 @@ class PlaybookRegistry:
             queue_depth=observed.get("queue_depth"),
             traffic_jump=traffic_jump,
             arrival_surge=arrival_surge,
+            absorbed=absorbed,
         )
-        is_traffic_overload = (
+        if absorbed and (kind == AnomalyKind.TRAFFIC_SURGE or arrival_surge):
+            # Nothing else is wrong, so there is nothing to do - least of all a restart.
+            parameters["root_cause"] = "traffic_absorbed"
+            parameters["no_action"] = True
+            parameters["reason"] = (
+                f"Traffic is {tps:.1f} TPS, {tps / capacity:.0%} of current capacity, and not "
+                "growing: no extra replica needed"
+            )
+            return PlaybookName.SCALE_OUT_PREEMPTIVE, parameters
+        is_traffic_overload = not absorbed and (
             kind == AnomalyKind.TRAFFIC_SURGE
             or tps_sigma >= TRAFFIC_SURGE_SIGMA
             or traffic_jump
@@ -334,6 +358,11 @@ TRAFFIC_SURGE_SIGMA = 3.0
 # detection for a 3x spike (14.96 vs 9.96). Ordinary traffic stays under ~1.27x (the random
 # walk is bounded at +/-12%), so 1.4 separates the two.
 TRAFFIC_JUMP_RATIO = 1.4
+# Up to this ratio live traffic is steady rather than growing: above the random walk's
+# ordinary wobble, below a jump.
+STEADY_TRAFFIC_RATIO = 1.2
+# Marks a surge that is forecast, not observed (HealingEngine._consume_predictions).
+FORECAST_FEATURE = "predicted_tps"
 
 # How long `circuit_break_cascade` keeps callers' breakers open before they half-open and
 # probe the root cause. Long enough for a restart and its recovery window.

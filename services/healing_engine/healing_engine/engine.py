@@ -36,8 +36,9 @@ from aiops_common.schemas import AnomalyEvent, HealingAction, Incident
 from aiops_common.topology import get_topology
 
 from .executor import ExecutorInterface
-from .playbooks import PlaybookExecutor, PlaybookRegistry
+from .playbooks import FORECAST_FEATURE, PlaybookExecutor, PlaybookRegistry
 from .safety import SafetyRails
+from .scale_in import IdleScaleIn
 from .snapshot import MetricSnapshot
 
 SERVICE_NAME = str(AiopsService.HEALING_ENGINE)
@@ -81,10 +82,12 @@ class HealingEngine:
         self.snapshot = snapshot
         self.playbook_executor = playbook_executor
         self.settings = get_settings().healing
+        self.platform = settings.dpi_platform
 
         self._anomaly_consumer_task: asyncio.Task[None] | None = None
         self._incident_consumer_task: asyncio.Task[None] | None = None
         self._prediction_consumer_task: asyncio.Task[None] | None = None
+        self._scale_in_task: asyncio.Task[None] | None = None
         self._running = False
 
         # Track recently handled anomalies to avoid duplicates
@@ -115,6 +118,11 @@ class HealingEngine:
         self._prediction_consumer_task = asyncio.create_task(
             self._consume_predictions(),
             name="healing_prediction_consumer",
+        )
+
+        self._scale_in_task = asyncio.create_task(
+            IdleScaleIn(self).run(),
+            name="healing_idle_scale_in",
         )
 
         log.info(
@@ -150,6 +158,13 @@ class HealingEngine:
             self._prediction_consumer_task.cancel()
             try:
                 await self._prediction_consumer_task
+            except asyncio.CancelledError:
+                pass
+
+        if self._scale_in_task:
+            self._scale_in_task.cancel()
+            try:
+                await self._scale_in_task
             except asyncio.CancelledError:
                 pass
 
@@ -317,7 +332,7 @@ class HealingEngine:
                             severity=Severity.WARNING,
                             score=0.75,
                             kind=str(AnomalyKind.TRAFFIC_SURGE),
-                            contributing_features=["predicted_tps", "recommended_replicas"],
+                            contributing_features=[FORECAST_FEATURE, "recommended_replicas"],
                             detected_at=_dt.now(UTC),
                         )
 
@@ -467,6 +482,15 @@ class HealingEngine:
             snapshot=decision_snapshot,
             previous_actions=previous_actions,
         )
+
+        if parameters.get("no_action"):
+            log.info(
+                "healing_engine.no_action_needed",
+                service=anomaly.service,
+                anomaly_id=anomaly.anomaly_id,
+                reason=parameters.get("reason"),
+            )
+            return
 
         parameters["attempt_number"] = attempt_number
         requires_manual = parameters.get("requires_manual_intervention", False)

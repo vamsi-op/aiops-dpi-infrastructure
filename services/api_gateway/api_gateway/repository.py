@@ -695,6 +695,8 @@ class DashboardRepository:
                 JOIN {TABLE_ACTIONS} ha_inner
                   ON ha_inner.target_service = cr_inner.target_service
                  AND ha_inner.status = 'succeeded'
+                 -- Giving back idle capacity is housekeeping, not the fix for the fault.
+                 AND ha_inner.playbook <> 'scale_in_idle'
                  AND ha_inner.finished_at >= cr_inner.started_at
                  AND ha_inner.finished_at <= cr_inner.started_at + make_interval(secs => cr_inner.duration_seconds + 300)
                 ORDER BY cr_inner.run_id, ha_inner.finished_at ASC

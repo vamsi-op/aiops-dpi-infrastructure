@@ -49,6 +49,7 @@ from aiops_common.constants import (
     RootCauseCategory,
 )
 from aiops_common.schemas import AnomalyEvent, Incident, RootCauseHypothesis, Severity
+from healing_engine.engine import HealingEngine
 from healing_engine.executor import DockerExecutor
 from healing_engine.playbooks import PlaybookRegistry
 from healing_engine.safety import SafetyRails
@@ -866,3 +867,99 @@ async def test_more_clients_with_an_empty_queue_is_a_surge_not_a_backlog():
     )
     playbook, _ = PlaybookRegistry.select_playbook(slow, snapshot={"tps": 11.5})
     assert playbook != PlaybookName.SCALE_OUT_PREEMPTIVE
+
+
+def _surge(**overrides) -> AnomalyEvent:
+    """A surge as the 5-minute rate reports it: 16.1 TPS, 3.3 sigma above normal."""
+    fields = {
+        "anomaly_id": "anom-tail",
+        "detected_at": datetime.now(UTC),
+        "service": "central-ledger",
+        "severity": Severity.WARNING,
+        "score": 0.71,
+        "contributing_features": ["tps"],
+        "kind": AnomalyKind.TRAFFIC_SURGE,
+        "feature_snapshot": {"tps": 16.09, "queue_depth": 0.0},
+        "feature_deviations": {"tps": 3.3, "active_connections": 0.25},
+    }
+    return AnomalyEvent(**{**fields, **overrides})
+
+
+def test_the_tail_of_a_finished_surge_does_not_scale_out():
+    """Regression, with the values measured live: a replica was removed after a spike and put
+    back 55 s later, because the 5-minute rate still held the end of the spike."""
+    _, params = PlaybookRegistry.select_playbook(
+        _surge(), snapshot={"tps": 14.04, "capacity_tps": 60.0}
+    )
+    assert params["no_action"] is True
+
+
+@pytest.mark.parametrize(
+    ("live_tps", "capacity", "why"),
+    [
+        (40.0, 60.0, "steady but too much for one replica"),
+        (23.0, 60.0, "fits, but still growing fast"),
+        (14.0, 0.0, "capacity unknown"),
+    ],
+)
+def test_a_surge_that_needs_capacity_still_scales_out(live_tps, capacity, why):
+    snapshot = {"tps": live_tps, "capacity_tps": capacity}
+    recent = 40.0 if live_tps == 40.0 else 16.09
+    anomaly = _surge(feature_snapshot={"tps": recent, "queue_depth": 0.0})
+    playbook, params = PlaybookRegistry.select_playbook(anomaly, snapshot=snapshot)
+    assert playbook == PlaybookName.SCALE_OUT_PREEMPTIVE, why
+    assert "no_action" not in params, why
+
+
+def test_a_steady_surge_that_fits_is_neither_scaled_nor_restarted():
+    """After scale-in, more callers per pod reads as a queue backlog; restarting drops them."""
+    anomaly = _surge(
+        kind=AnomalyKind.QUEUE_BACKLOG,
+        feature_snapshot={"tps": 30.0, "queue_depth": 0.0},
+        feature_deviations={"tps": 9.0, "active_connections": 5.0},
+    )
+    _, params = PlaybookRegistry.select_playbook(
+        anomaly, snapshot={"tps": 30.2, "capacity_tps": 60.0}
+    )
+    assert params["no_action"] is True
+
+
+def test_a_forecast_peak_scales_out_while_traffic_is_still_low():
+    anomaly = _surge(
+        contributing_features=["predicted_tps", "recommended_replicas"],
+        feature_snapshot={},
+        feature_deviations={},
+    )
+    playbook, params = PlaybookRegistry.select_playbook(
+        anomaly, snapshot={"tps": 14.0, "capacity_tps": 60.0}
+    )
+    assert playbook == PlaybookName.SCALE_OUT_PREEMPTIVE
+    assert "no_action" not in params
+
+
+def test_another_fault_during_the_tail_of_a_surge_is_still_treated():
+    """Regression: a memory leak was answered with a scale-out."""
+    anomaly = _surge(kind=AnomalyKind.MEMORY_PRESSURE)
+    playbook, _ = PlaybookRegistry.select_playbook(
+        anomaly,
+        snapshot={"tps": 14.04, "capacity_tps": 60.0, "memory_utilisation_ratio": 0.95},
+    )
+    assert playbook == PlaybookName.RESTART_ON_OOM
+
+
+async def test_engine_leaves_an_absorbed_surge_alone():
+    """No action, no audit row, and no cooldown that would block the next real remediation."""
+    snapshot = MagicMock()
+    snapshot.capture = AsyncMock(return_value={"tps": 16.09})
+    snapshot.live_load = AsyncMock(return_value={"tps": 14.04, "capacity_tps": 60.0})
+    db = MagicMock()
+    db.fetch_all = AsyncMock(return_value=[])
+    safety = MagicMock()
+    safety.check_all = AsyncMock()
+    engine = HealingEngine(db, MagicMock(), MagicMock(), safety, snapshot, MagicMock())
+    engine._persist_action = AsyncMock()
+
+    await engine._process_anomaly(_surge(), Incident(affected_services=["central-ledger"]))
+
+    safety.check_all.assert_not_awaited()
+    engine._persist_action.assert_not_awaited()
