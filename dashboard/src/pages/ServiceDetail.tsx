@@ -207,7 +207,8 @@ export function ServiceDetailPage({ service, onBack }: { service: string; onBack
                                   <Badge tone={scaling.tone}>{scaling.label}</Badge>
                                 </td>
                                 <td className="num">
-                                  {prediction.backtest_mape === null ? '—' : `${formatNumber(prediction.backtest_mape, 1)}%`}
+                                  {/* A fraction from the API (0.014 = 1.4%). */}
+                                  {formatPercent(prediction.backtest_mape, 1)}
                                 </td>
                               </tr>
                             );

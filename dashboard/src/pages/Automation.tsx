@@ -199,11 +199,9 @@ export function AutomationPage() {
                               <span style={{ color: 'var(--text-dim)', marginLeft: 4 }}>(sim: {action.simulated_replicas_after})</span>
                             ) : null}
                           </span>
-                        ) : action.playbook === 'scale_out_preemptive' ? (
-                          <span>1 &rarr; 2</span>
-                        ) : action.playbook === 'scale_in_idle' ? (
-                          <span>2 &rarr; 1</span>
-                        ) : '—'}
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="num">{formatPercent(action.confidence, 0)}</td>
                       <td style={{ maxWidth: 300 }}>{action.result_message || action.trigger_reason}</td>

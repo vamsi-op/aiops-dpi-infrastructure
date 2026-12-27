@@ -516,10 +516,19 @@ async def start_chaos_run(
             parameters=body.parameters,
         )
         if not injected:
+            # Stop before anything is recorded. A run (or a deployment) for a fault that
+            # never happened reads as one the platform failed to detect.
             log.warning(
-                "chaos.injection_failed_continuing",
+                "chaos.injection_failed",
                 target=target_service,
                 experiment=body.experiment,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Could not inject {body.experiment} into {target_service}: the service "
+                    "did not accept the fault. No experiment was started."
+                ),
             )
 
     # 2. If it's a bad deploy experiment, record the deployment for change correlation
@@ -553,23 +562,17 @@ async def start_chaos_run(
         notes=f"Injected {body.experiment} on {target_service}",
     )
 
-    # 4. Notify live clients if relay is active
-    live_relay = getattr(request.app.state, "live_relay", None)
-    if live_relay:
-        try:
-            await live_relay.broadcast(
-                "chaos",
-                {
-                    "event": "chaos.started",
-                    "run_id": run_id,
-                    "experiment": body.experiment,
-                    "target_service": target_service,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("chaos.stream_publish_failed", error=str(exc))
+    # 4. Tell connected dashboards, in the frame shape of `LiveMessage` in types.ts
+    chaos_run = ChaosRun(**run)
+    await request.app.state.connections.broadcast(
+        {
+            "type": "chaos",
+            "published_at": utc_now(),
+            "data": chaos_run.model_dump(mode="json"),
+        }
+    )
 
-    return ChaosRun(**run)
+    return chaos_run
 
 
 # ---------------------------------------------------------------------------
