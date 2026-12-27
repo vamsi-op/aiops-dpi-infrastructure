@@ -35,7 +35,7 @@ A surge is recognised by any of:
 |---|---|
 | TPS ≥ 3σ above normal for the hour and weekday | sustained surge |
 | Live TPS (`irate`, the last two scrapes) ≥ 1.4 × the anomaly's 5-minute TPS | sudden jump; caught before the 5-minute rate moves |
-| Connections ≥ 3σ up, queue empty, no latency or error symptom | more callers arriving: a surge in its first minute, usually classified `queue_backlog` |
+| Connections ≥ 3σ up, queue empty, no latency or error symptom | more callers arriving: a surge in its first minute, usually classified `queue_backlog`, or `cpu_saturation` when CPU rose in step with them |
 | Live TPS ≥ 80 % of the live capacity Prometheus reports | near capacity |
 
 The two 3σ signals are ignored once the 5-minute rate shows the surge but live traffic has stopped
@@ -150,13 +150,14 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/chaos -ContentType appl
 
 ### Scorecard
 
-`scripts/chaos_demo.py` runs the three scenarios behind the problem statement's playbooks and
-prints a scorecard. Before each scenario it waits until there are no recent actionable anomalies
+`scripts/chaos_demo.py` runs the three scenarios behind the problem statement's playbooks, plus a
+traffic surge (`surge`: 3x load on `central-ledger`, answered with a scale-out), and prints a
+scorecard. Before each scenario it waits until there are no recent actionable anomalies
 and no open incidents, so one scenario's aftermath cannot leak into the next.
 
 ```powershell
-python scripts\chaos_demo.py                          # all three (about 25 minutes)
-python scripts\chaos_demo.py --scenario bad_deploy    # one: oom | cascade | bad_deploy
+python scripts\chaos_demo.py                          # all four (about 35 minutes)
+python scripts\chaos_demo.py --scenario bad_deploy    # one: oom | cascade | bad_deploy | surge
 python scripts\chaos_demo.py --gateway http://<host>:8080 --json
 ```
 
@@ -168,7 +169,8 @@ python scripts\chaos_demo.py --gateway http://<host>:8080 --json
 | root cause | The top hypothesis and its confidence |
 | side effects | Actions on any service that was not faulted (breakers on callers excepted). Should be "none". |
 
-The script exits non-zero if a scenario was not remediated or caused side effects. Allow about
+The script exits non-zero if a scenario was not remediated, was answered with the wrong playbook,
+or caused side effects. Allow about
 five minutes between runs: a remediation restart leaves a 5-minute rate window to clear before the
 next scenario starts on a quiet platform.
 
