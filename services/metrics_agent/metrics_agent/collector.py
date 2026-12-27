@@ -58,7 +58,6 @@ GAUGE_QUERIES: Final[dict[str, str]] = {
 
 # Queried alongside the gauges but not stored directly - see `_counts_for`.
 ERROR_RATIO_QUERY: Final[str] = "dpi:error_ratio:rate5m"
-REPLICAS_QUERY: Final[str] = "dpi:replicas"
 
 # Service discovery. Using `up` rather than the MOJALOOP_SERVICES constant means a service
 # added to the scrape config starts being collected without a code change, and a service
@@ -183,9 +182,6 @@ class MetricsCollector:
         ratios = await self._by_service(ERROR_RATIO_QUERY, moment)
         if not ratios:
             missing.append(ERROR_RATIO_QUERY)
-        replicas = await self._by_service(REPLICAS_QUERY, moment)
-        if not replicas:
-            missing.append(REPLICAS_QUERY)
         coverage = await self._by_service(WINDOW_COVERAGE_QUERY, moment)
         resets = await self._by_service(RESET_QUERY, moment)
         process_age = await self._by_service(PROCESS_AGE_QUERY, moment)
@@ -199,7 +195,7 @@ class MetricsCollector:
 
         samples: list[MetricSample] = []
         incomplete: list[str] = []
-        for service in up:
+        for service, pods in sorted(up.items()):
             # Skip the service rather than record a zero-traffic row.
             #
             # Every `rate()`-based rule needs history behind the evaluation instant, so for
@@ -254,7 +250,10 @@ class MetricsCollector:
                     # The ratio Prometheus measured, not one recomputed from the rounded
                     # counts above - see MetricSample.measured_error_ratio.
                     measured_error_ratio=error_ratio,
-                    replicas=int(round(replicas.get(service, 1.0))) or 1,
+                    # Pods answering scrapes, not `dpi:replicas`: every simulator pod models
+                    # several replicas of its own, so that rule read 4 for one real pod and
+                    # 8 for two. It stays the unit of the capacity rules.
+                    replicas=pods,
                     labels={
                         "source": AGENT_SOURCE,
                         "collector": "promql",
@@ -304,8 +303,8 @@ class MetricsCollector:
             if "service" in item["labels"] and item["value"] is not None
         }
 
-    async def _discover(self, moment: datetime) -> tuple[list[str], list[str]]:
-        """Return the services with a target that is up, and those with one that is down.
+    async def _discover(self, moment: datetime) -> tuple[dict[str, int], list[str]]:
+        """Return `{service: pods up}`, plus the services with a pod that is down.
 
         A service that is down is deliberately *not* given a row of zeros. Writing zeros
         would record "this service handled no traffic and had no errors", which is exactly
@@ -313,7 +312,7 @@ class MetricsCollector:
         the truthful statement: we do not know what happened here.
         """
         results = await self._client.instant(DISCOVERY_QUERY, at=moment)
-        up: set[str] = set()
+        up: dict[str, int] = {}
         down: set[str] = set()
 
         for item in results:
@@ -324,9 +323,9 @@ class MetricsCollector:
             if (item["value"] or 0.0) < 1.0:
                 down.add(service)
                 continue
-            up.add(service)
+            up[service] = up.get(service, 0) + 1
 
-        return sorted(up), sorted(down)
+        return up, sorted(down)
 
     @staticmethod
     def _instance_for(service: str) -> str:

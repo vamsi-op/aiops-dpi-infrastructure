@@ -131,7 +131,7 @@ def check_queries_return_data() -> None:
         fail(f"could not read /queries ({exc})")
         return
 
-    queries = [contract["discovery"], contract["error_ratio"], contract["replicas"]]
+    queries = [contract["discovery"], contract["error_ratio"]]
     queries.extend(contract["gauges"].values())
 
     # Two rules legitimately have data for only one service - only account-lookup-service

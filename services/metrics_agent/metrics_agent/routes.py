@@ -16,7 +16,7 @@ from aiops_common.log import get_logger
 
 from .agent import MetricsAgent
 from .backfill import Backfiller
-from .collector import DISCOVERY_QUERY, ERROR_RATIO_QUERY, GAUGE_QUERIES, REPLICAS_QUERY
+from .collector import DISCOVERY_QUERY, ERROR_RATIO_QUERY, GAUGE_QUERIES
 
 log = get_logger(__name__)
 
@@ -71,7 +71,6 @@ async def queries() -> dict[str, Any]:
         "discovery": DISCOVERY_QUERY,
         "gauges": GAUGE_QUERIES,
         "error_ratio": ERROR_RATIO_QUERY,
-        "replicas": REPLICAS_QUERY,
     }
 
 

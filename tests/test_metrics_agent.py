@@ -25,7 +25,6 @@ from metrics_agent.collector import (
     DISCOVERY_QUERY,
     ERROR_RATIO_QUERY,
     GAUGE_QUERIES,
-    REPLICAS_QUERY,
     MetricsCollector,
 )
 from metrics_agent.writer import INSERT_METRICS, METRIC_COLUMNS, MetricsWriter, to_row
@@ -123,13 +122,11 @@ def full_values(
     *,
     tps: float = 20.0,
     error_ratio: float = 0.01,
-    replicas: float = 2.0,
 ) -> dict[str, dict[str, float]]:
     """Every rule the collector reads, populated for both services."""
     values = {query: dict.fromkeys(SERVICES, 1.0) for query in GAUGE_QUERIES.values()}
     values[GAUGE_QUERIES["tps"]] = dict.fromkeys(SERVICES, tps)
     values[ERROR_RATIO_QUERY] = dict.fromkeys(SERVICES, error_ratio)
-    values[REPLICAS_QUERY] = dict.fromkeys(SERVICES, replicas)
     return values
 
 
@@ -154,7 +151,6 @@ def test_collector_reads_recording_rules_not_raw_counters() -> None:
     for query in GAUGE_QUERIES.values():
         assert query.startswith("dpi:"), query
     assert ERROR_RATIO_QUERY.startswith("dpi:")
-    assert REPLICAS_QUERY.startswith("dpi:")
 
 
 def test_anomaly_features_are_all_collected_or_derived() -> None:
@@ -335,12 +331,33 @@ async def test_zero_traffic_produces_zero_counts_not_a_divide_error() -> None:
     assert sample.error_ratio == 0.0
 
 
-async def test_replicas_round_to_at_least_one() -> None:
-    prometheus = FakePrometheus(full_values(replicas=0.0))
+async def test_replicas_counts_the_pods_that_are_up() -> None:
+    """Regression: the dashboard showed 4 replicas for central-ledger with one pod running.
+
+    It stored `dpi:replicas`, the replicas each simulator pod pretends to be.
+    """
+
+    class OnePodDown(FakePrometheus):
+        async def instant(self, query: str, at: datetime | None = None) -> list[dict[str, Any]]:
+            results = await super().instant(query, at)
+            for item in results:
+                if item["labels"].get("instance") == "pod-c:8000":
+                    item["value"] = 0.0
+            return results
+
+    prometheus = OnePodDown(
+        {**full_values(), "dpi:replicas": dict.fromkeys(SERVICES, 4.0)},
+        instances={
+            "central-ledger": ["pod-a:8000", "pod-b:8000", "pod-c:8000"],
+            "quoting-service": ["pod-d:8000"],
+        },
+    )
     result = await make_collector(prometheus).collect()
-    # `dpi:replicas` is a max() over a gauge and can read 0 while a container restarts.
-    # Zero replicas would make module 5's capacity calculation divide by zero.
-    assert all(s.replicas >= 1 for s in result.samples)
+
+    assert {s.service: s.replicas for s in result.samples} == {
+        "central-ledger": 2,
+        "quoting-service": 1,
+    }
 
 
 async def test_rows_are_tagged_with_their_source() -> None:

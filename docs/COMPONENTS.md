@@ -72,7 +72,9 @@ Turns Prometheus series into one normalised `MetricSample` per service every 15 
 
 - **Reads** the `dpi:*` recording rules (`infra/prometheus/rules/`) and discovers services from
   `up`.
-- **Writes** `service_metrics` and publishes to `aiops.metrics`.
+- **Writes** `service_metrics` and publishes to `aiops.metrics`. `replicas` is the number of
+  pods (or containers) answering scrapes. `dpi:replicas` is different: the replicas those pods
+  *simulate*, used for capacity and for the forecast's recommendations.
 - Skips a service until its 5-minute rate window is at least 95 % covered, so a just-started
   service never reports a misleading partial rate. Coverage is added up across pods, so a
   rolling restart (old pod, then its replacement) does not blind the agent.
