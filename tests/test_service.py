@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
+from aiops_common import service as service_module
 from aiops_common.errors import StorageError
 from aiops_common.service import build_app
 
@@ -57,6 +61,52 @@ def test_metrics_endpoint_exposes_prometheus_format() -> None:
     assert response.status_code == 200
     assert "aiops_http_requests_total" in response.text
     assert "aiops_service_up" in response.text
+
+
+def _wait_for_metric(client: TestClient, line: str) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if line in client.get("/metrics").text:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_readiness_metric_follows_dependencies_without_anyone_calling_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: the gauge was set only by GET /ready, which nothing calls, so the Grafana
+    panel "Service Readiness" was always empty."""
+    monkeypatch.setattr(service_module, "READINESS_INTERVAL_SECONDS", 0.01)
+    database_up = True
+
+    async def db_check() -> None:
+        if not database_up:
+            raise StorageError("connection refused")
+
+    app = build_app("unit-test-service", readiness_checks={"timescaledb": db_check})
+    gauge = 'aiops_service_ready{service="unit-test-service"}'
+    with TestClient(app) as client:
+        assert _wait_for_metric(client, f"{gauge} 1.0")
+        database_up = False
+        assert _wait_for_metric(client, f"{gauge} 0.0")
+        database_up = True
+        assert _wait_for_metric(client, f"{gauge} 1.0")
+
+
+def test_a_dependency_that_never_answers_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service_module, "READINESS_TIMEOUT_SECONDS", 0.05)
+
+    async def hangs() -> None:
+        await asyncio.sleep(3600)
+
+    app = build_app("unit-test-service", readiness_checks={"redis": hangs})
+    with TestClient(app) as client:
+        assert client.get("/metrics").status_code == 200
+        response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert "no answer" in response.json()["dependencies"]["redis"]
 
 
 def test_request_id_is_echoed_back() -> None:

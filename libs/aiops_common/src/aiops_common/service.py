@@ -22,6 +22,7 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -51,6 +52,11 @@ ReadinessCheck = Callable[[], Awaitable[Any] | Any]
 Hook = Callable[[], Awaitable[None] | None]
 
 SERVICE_VERSION = "0.1.0"
+
+# How often `aiops_service_ready` is refreshed: the Prometheus scrape interval.
+READINESS_INTERVAL_SECONDS = 15.0
+# A dependency that has not answered by now counts as unreachable.
+READINESS_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass
@@ -122,6 +128,33 @@ def build_app(
     metrics = _self_metrics(reg, service_name)
     checks = readiness_checks or {}
 
+    async def check_dependencies() -> tuple[bool, dict[str, str]]:
+        """Run every readiness check and record the outcome in `aiops_service_ready`."""
+        results: dict[str, str] = {}
+        healthy = True
+        for name, check in checks.items():
+            try:
+                async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
+                    await _maybe_await(check())
+                results[name] = "ok"
+            except TimeoutError:
+                healthy = False
+                results[name] = f"error: no answer within {READINESS_TIMEOUT_SECONDS:g}s"
+            except Exception as exc:  # noqa: BLE001 - report, don't crash
+                healthy = False
+                results[name] = f"error: {exc}"
+        metrics["ready"].labels(service_name).set(1 if healthy else 0)
+        return healthy, results
+
+    async def watch_readiness() -> None:
+        """Keep the gauge current. It was only set by `GET /ready`, which nothing calls (the
+        Kubernetes probes use /health, so a database outage does not take every service out of
+        rotation), and the Grafana panel stayed empty. Not done during a scrape either: a hung
+        dependency would then cost Prometheus all of this service's metrics."""
+        while True:
+            await check_dependencies()
+            await asyncio.sleep(READINESS_INTERVAL_SECONDS)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info(
@@ -133,10 +166,14 @@ def build_app(
         for hook in on_startup:
             await _maybe_await(hook())
         metrics["up"].labels(service_name).set(1)
+        readiness_task = asyncio.create_task(watch_readiness(), name="readiness_watch")
         log.info("service.started")
         try:
             yield
         finally:
+            # Before the shutdown hooks close the connections the checks use.
+            readiness_task.cancel()
+            await asyncio.gather(readiness_task, return_exceptions=True)
             metrics["up"].labels(service_name).set(0)
             for hook in reversed(on_shutdown):
                 try:
@@ -212,16 +249,7 @@ def build_app(
     @app.get(PATH_READY, response_model=HealthStatus, tags=["operations"])
     async def ready() -> JSONResponse:
         """Readiness: every registered dependency answered."""
-        results: dict[str, str] = {}
-        healthy = True
-        for name, check in checks.items():
-            try:
-                await _maybe_await(check())
-                results[name] = "ok"
-            except Exception as exc:  # noqa: BLE001 - report, don't crash
-                healthy = False
-                results[name] = f"error: {exc}"
-        metrics["ready"].labels(service_name).set(1 if healthy else 0)
+        healthy, results = await check_dependencies()
         payload = HealthStatus(
             status="ok" if healthy else "degraded",
             service=service_name,
