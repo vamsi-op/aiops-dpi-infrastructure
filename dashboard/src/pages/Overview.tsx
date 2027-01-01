@@ -43,7 +43,7 @@ export function OverviewPage() {
     intervalMs: 20_000,
     refreshKey: live.counters.anomaly,
   });
-  const actions = useApi(() => api.actions({ hours: 24, limit: 8 }), {
+  const actions = useApi(() => api.actions({ hours: 24, limit: 30 }), {
     intervalMs: 20_000,
     refreshKey: live.counters.action,
   });
@@ -88,7 +88,13 @@ export function OverviewPage() {
           <h1 key={summary.title} className="hero__title"><Title text={summary.title} /></h1>
           <p className="hero__detail">
             {summary.detail}
-            {repair && <span className="hero__repair">{repair.active ? `${repair.text} now.` : `${repair.text}.`}</span>}
+            {repair && mode === 'live' && (
+              <span className="hero__repair">
+                {repair.active
+                  ? `${repair.text} now.`
+                  : `${repair.text} ${formatRelative(repair.finishedAt)}. Rates cover five minutes, so they take time to clear.`}
+              </span>
+            )}
             {mode === 'live' && data && data.counts.chaos_active > 0 && (
               <a href="#/chaos">
                 {data.counts.chaos_active === 1 ? 'A chaos experiment is' : `${data.counts.chaos_active} chaos experiments are`} running

@@ -119,26 +119,45 @@ export function playbookName(playbook: string): string {
 }
 
 export interface Healing {
+  /** "Restarting", or "Restarted, circuit breaker opened" when several ran together. */
   text: string;
   active: boolean;
+  finishedAt: string | null;
 }
 
-/** How long a finished action stays on the map, and how long "running" is believed. */
-const RECENT_MS = 90_000;
+/**
+ * Error rates are measured over five minutes, so a repaired service still reads as
+ * unhealthy for about that long. The repair stays on the map until the numbers catch up;
+ * otherwise a red service would look as if nobody had acted on it.
+ */
+const RECENT_MS = 6 * 60_000;
+/** How long an action is believed to still be running. */
 const RUNNING_MS = 10 * 60_000;
 
-/** What the platform is doing to a service now, or has just finished doing. */
+/** What the platform is doing to a service now, or has recently finished doing. */
 export function healingFor(service: string, actions: HealingAction[], now: number): Healing | null {
-  const latest = actions
+  const mine = actions
     .filter((action) => action.target_service === service && !action.dry_run)
-    .filter((action) => action.status === 'running' || action.status === 'succeeded')
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
-  if (!latest) return null;
-  const words = PLAYBOOKS[latest.playbook];
-  if (latest.status === 'running') {
-    if (now - Date.parse(latest.created_at) > RUNNING_MS) return null;
-    return { text: words?.doing ?? `Running ${latest.playbook}`, active: true };
-  }
-  if (now - Date.parse(latest.finished_at ?? latest.created_at) > RECENT_MS) return null;
-  return { text: words?.done ?? `${latest.playbook} finished`, active: false };
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+
+  const running = mine.filter(
+    (action) => action.status === 'running' && now - Date.parse(action.created_at) < RUNNING_MS,
+  );
+  const endOf = (action: HealingAction) => action.finished_at ?? action.created_at;
+  const finished = mine.filter(
+    (action) => action.status === 'succeeded' && now - Date.parse(endOf(action)) < RECENT_MS,
+  );
+  const active = running.length > 0;
+  const shown = active ? running : finished;
+  if (shown.length === 0) return null;
+
+  const phrases = shown.map((action) => {
+    const words = PLAYBOOKS[action.playbook];
+    return (active ? words?.doing : words?.done) ?? action.playbook;
+  });
+  const text = [...new Set(phrases)]
+    .map((phrase, index) => (index === 0 ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1)))
+    .join(', ');
+  const ends = shown.map(endOf).sort((a, b) => Date.parse(b) - Date.parse(a));
+  return { text, active, finishedAt: active ? null : (ends[0] ?? null) };
 }

@@ -85,7 +85,7 @@ function ServiceRow({
         </a>
         <span className={`state state--${tone}`}>
           {statusLabel(service.status)}
-          {healing && <span className="state__healing">{healing.text}</span>}
+          {healing && (healing.active || tone !== 'ok') && <span className="state__healing">{healing.text}</span>}
         </span>
       </div>
       <Sparkline data={service.sparkline} tone={tone} />

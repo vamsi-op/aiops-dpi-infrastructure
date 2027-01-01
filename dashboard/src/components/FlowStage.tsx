@@ -100,7 +100,7 @@ export function FlowStage({
       ...place,
       // Room is left at each end for labels, and for traffic arriving from outside.
       x: vertical ? 0.26 + place.across * 0.48 : 0.19 + place.along * 0.62,
-      y: vertical ? 0.15 + place.along * 0.62 : 0.18 + place.across * 0.57,
+      y: vertical ? 0.15 + place.along * 0.62 : 0.17 + place.across * 0.55,
     }));
   }, [names, topology, vertical]);
 
@@ -244,7 +244,11 @@ function StageNode({
   const replicaChange = useReplicaChange(service.replicas);
   const silent = service.status === 'stale' || service.status === 'unknown';
   const reason = service.reasons[0] ? readReason(service.reasons[0]).text : null;
-  const note = [healing?.text, replicaChange].filter(Boolean).join(', ');
+  // A restart briefly runs a second pod; only mention pods when no repair explains them. A
+  // finished repair matters while the service is still recovering, not once it is healthy.
+  const repair = healing && (healing.active || service.status !== 'healthy' || replicaChange) ? healing.text : null;
+  const scaled = repair !== null && /scal(ed|ing) (out|in)/i.test(repair);
+  const note = paused ? null : scaled && replicaChange ? `${repair}, ${replicaChange}` : (repair ?? replicaChange);
 
   return (
     <a
@@ -265,8 +269,9 @@ function StageNode({
       </span>
       <span className="node__name">{service.service}</span>
       <span className="node__state">
-        {note ? <span className="node__note" key={note}>{note}</span> : <span>{statusLabel(service.status)}</span>}
+        {statusLabel(service.status)}
       </span>
+      {note && <span className="node__note" key={note}>{note}</span>}
       <span className="node__more" aria-hidden="true">
         {service.status === 'healthy' || !reason
           ? `${formatPercent(service.error_ratio, 2)} errors, p99 ${formatDuration(service.latency_p99_seconds)}`
