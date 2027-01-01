@@ -228,11 +228,15 @@ p99 > 1 s, error ratio > 5 %, queue > 50.
 
 ## Dashboard
 
-React 18 + TypeScript + Recharts. Pages: **Overview** (platform health, incidents, live
-events), **Services**, **Anomalies** (timeline and per-feature explanation), **Incidents**
+React 18 + TypeScript + Recharts. Pages: **Overview** (a live map of the services
+and the traffic between them, service health, a timeline of what happened, live events), **Services**, **Anomalies** (timeline and per-feature explanation), **Incidents**
 (hypotheses, evidence, actions), **Forecast** (actual vs. forecast with confidence band, replica
 recommendations), **Automation** (safety rails, action log) and **Chaos** (run experiments,
 scorecard).
+
+On the live map the links come from `/api/topology`. Lights leave a service in proportion to its
+TPS, turn red at the receiving service's error ratio, and stop when a service goes silent. Each
+ring segment is one pod. Movement is off under `prefers-reduced-motion`.
 
 Development: `npm run dev` on port 5173, proxying to the gateway on 8080. Production: the
 `dashboard/Dockerfile` image serves the built app with nginx and proxies `/api` and `/ws`.

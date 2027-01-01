@@ -8,7 +8,6 @@
 
 import {
   Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -26,8 +25,8 @@ import {
 
 import { formatClock, formatNumber } from '../lib/format';
 
-const GRID = '#243044';
-const AXIS = '#6b7a94';
+const GRID = '#1d3841';
+const AXIS = '#8aa3a9';
 
 interface TooltipPayloadEntry {
   name?: string | number;
@@ -73,45 +72,6 @@ const axisProps = {
   tick: { fill: AXIS, fontSize: 10.5 },
   tickLine: false,
 } as const;
-
-/** Tiny inline chart for the service health tiles. No axes, no interaction. */
-export function Sparkline({
-  data,
-  colour = '#818cf8',
-  height = 34,
-}: {
-  data: { timestamp: string; tps: number }[];
-  colour?: string;
-  height?: number;
-}) {
-  if (data.length < 2) {
-    return <div style={{ height }} aria-hidden="true" />;
-  }
-  const gradientId = `spark-${colour.replace('#', '')}`;
-  return (
-    <div style={{ height }} aria-hidden="true">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={colour} stopOpacity={0.45} />
-              <stop offset="100%" stopColor={colour} stopOpacity={0.02} />
-            </linearGradient>
-          </defs>
-          <Area
-            type="monotone"
-            dataKey="tps"
-            stroke={colour}
-            strokeWidth={1.5}
-            fill={`url(#${gradientId})`}
-            isAnimationActive={false}
-            dot={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
 
 export interface Series {
   key: string;
@@ -305,9 +265,9 @@ export function ForecastChart({
           {nowX && (
             <ReferenceLine
               x={nowX}
-              stroke="#9aa8bf"
+              stroke="#a9c0c4"
               strokeDasharray="3 3"
-              label={{ value: 'now', fill: '#9aa8bf', fontSize: 10, position: 'top' }}
+              label={{ value: 'now', fill: '#a9c0c4', fontSize: 10, position: 'top' }}
             />
           )}
         </ComposedChart>
