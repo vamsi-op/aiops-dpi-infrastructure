@@ -1,5 +1,5 @@
 /**
- * Application shell: navigation, header, and hash-based routing.
+ * Application shell: top bar, page header, and hash-based routing.
  *
  * Routing is hand-rolled on `location.hash` rather than pulling in a router. The app has
  * seven views and no nested layouts, so a router would be more configuration than code.
@@ -12,8 +12,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api/client';
 import { useApi } from './api/hooks';
 import { useLive } from './api/live';
-import { Badge } from './components/primitives';
 import { ServiceTile } from './components/ServiceTile';
+import { TopBar } from './components/TopBar';
 import { AnomaliesPage } from './pages/Anomalies';
 import { AutomationPage } from './pages/Automation';
 import { ChaosPage } from './pages/Chaos';
@@ -21,8 +21,7 @@ import { ForecastPage } from './pages/Forecast';
 import { IncidentsPage } from './pages/Incidents';
 import { OverviewPage } from './pages/Overview';
 import { ServiceDetailPage } from './pages/ServiceDetail';
-
-type PageId = 'overview' | 'services' | 'anomalies' | 'incidents' | 'forecast' | 'automation' | 'chaos';
+import type { PageId } from './components/TopBar';
 
 interface Route {
   page: PageId;
@@ -30,14 +29,14 @@ interface Route {
   incident?: string;
 }
 
-const PAGES: { id: PageId; label: string; title: string; subtitle: string }[] = [
-  { id: 'overview', label: 'Overview', title: 'Platform overview', subtitle: 'Live health of every monitored DPI service' },
-  { id: 'services', label: 'Services', title: 'Services', subtitle: 'Per-service metrics, forecasts and history' },
-  { id: 'anomalies', label: 'Anomalies', title: 'Anomaly detection', subtitle: 'Unusual behaviour, and the signals that gave it away' },
-  { id: 'incidents', label: 'Incidents', title: 'Incidents and root cause', subtitle: 'Correlated anomalies with a ranked explanation' },
-  { id: 'forecast', label: 'Forecast', title: 'Traffic forecasting', subtitle: 'Predicted load and pre-emptive scaling decisions' },
-  { id: 'automation', label: 'Automation', title: 'Self-healing', subtitle: 'Playbooks, safety rails, and every action taken' },
-  { id: 'chaos', label: 'Chaos', title: 'Chaos engineering', subtitle: 'Deliberate failures and how fast the platform responded' },
+const PAGES: { id: PageId; title: string; subtitle: string }[] = [
+  { id: 'overview', title: 'Platform overview', subtitle: 'Live health of every monitored DPI service' },
+  { id: 'services', title: 'Services', subtitle: 'Per-service metrics, forecasts and history' },
+  { id: 'anomalies', title: 'Anomaly detection', subtitle: 'Unusual behaviour, and the signals that gave it away' },
+  { id: 'incidents', title: 'Incidents and root cause', subtitle: 'Correlated anomalies with a ranked explanation' },
+  { id: 'forecast', title: 'Traffic forecasting', subtitle: 'Predicted load and pre-emptive scaling decisions' },
+  { id: 'automation', title: 'Self-healing', subtitle: 'Playbooks, safety rails, and every action taken' },
+  { id: 'chaos', title: 'Chaos engineering', subtitle: 'Deliberate failures and how fast the platform responded' },
 ];
 
 function parseHash(): Route {
@@ -75,6 +74,12 @@ export function App() {
     setRoute(next);
   }, []);
 
+  // The document itself scrolls, so a new view has to start from its top.
+  const view = toHash(route);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
   const overview = useApi(() => api.overview(), {
     intervalMs: 15_000,
     refreshKey: live.counters.metrics + live.counters.incident,
@@ -82,97 +87,29 @@ export function App() {
   const config = useApi(() => api.config(), { intervalMs: 120_000 });
 
   const meta = useMemo(() => PAGES.find((entry) => entry.id === route.page) ?? PAGES[0]!, [route.page]);
-  const counts = overview.data?.counts;
 
-  const connectionBadge =
-    live.state === 'open' ? (
-      <Badge tone="ok" dot pulse title={`${live.eventsReceived} events received`}>
-        Live
-      </Badge>
-    ) : live.state === 'connecting' ? (
-      <Badge tone="warn" dot>
-        Connecting
-      </Badge>
-    ) : (
-      <Badge tone="crit" dot title="The dashboard is polling; live push is unavailable.">
-        Offline
-      </Badge>
-    );
+  useEffect(() => {
+    document.title = `${route.service ?? meta.title} · AIOps`;
+  }, [meta.title, route.service]);
 
   return (
     <div className="app">
-      <nav className="sidebar" aria-label="Main navigation">
-        <div className="brand">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="brand__title">AIOPS Platform</span>
-            {config.data && !config.data.healing.enabled && <Badge tone="info">dry run</Badge>}
-          </div>
-          <span className="brand__subtitle">DPI Services</span>
-        </div>
+      <TopBar
+        current={route.page}
+        counts={overview.data?.counts}
+        dryRun={config.data ? !config.data.healing.enabled : false}
+      />
 
-        <div className="nav">
-          {PAGES.map((page) => {
-            const badge =
-              page.id === 'incidents' && counts?.open_incidents
-                ? { value: counts.open_incidents, alert: true }
-                : page.id === 'anomalies' && counts?.anomalies_24h
-                  ? { value: counts.anomalies_24h, alert: (counts.critical_anomalies_24h ?? 0) > 0 }
-                  : page.id === 'automation' && counts?.actions_24h
-                    ? { value: counts.actions_24h, alert: false }
-                    : page.id === 'chaos' && counts?.chaos_active
-                      ? { value: counts.chaos_active, alert: true }
-                      : null;
-
-            return (
-              <button
-                key={page.id}
-                type="button"
-                className="nav__item"
-                aria-current={route.page === page.id ? 'page' : undefined}
-                onClick={() => go({ page: page.id })}
-              >
-                <span>{page.label}</span>
-                {badge && (
-                  <span className={`nav__count${badge.alert ? ' nav__count--alert' : ''}`}>{badge.value}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="stack" style={{ gap: 8, marginTop: 'auto', padding: '0 8px', fontSize: 11, color: 'var(--text-dim)' }}>
-          {config.data && (
-            <>
-              <div>env: {config.data.env}</div>
-              <div>scrape: {config.data.scrape_interval_seconds}s</div>
-              <div>events: {live.eventsReceived}</div>
-            </>
-          )}
-          {live.state === 'closed' && (
-            <button type="button" className="button" onClick={live.reconnect}>
-              Reconnect
-            </button>
-          )}
-        </div>
-      </nav>
-
-      <header className="header">
-        <div className="header__titles">
-          <h1>{meta.title}</h1>
-          <p>{meta.subtitle}</p>
-        </div>
-        <div className="header__actions">{connectionBadge}</div>
-      </header>
-
-      {/* aria-live so a screen reader is told when the view changes after navigation. */}
-      <main className="main" aria-live="polite">
-        {route.page === 'overview' && (
-          <OverviewPage
-            onSelectService={(service) => go({ page: 'services', service })}
-            onSelectIncident={(incident) => go({ page: 'incidents', incident })}
-            onNavigate={(page) => go({ page: page as PageId })}
-          />
+      <main className={`main${route.page === 'overview' ? ' main--wide' : ''}`} key={route.page}>
+        {/* The landing page states the platform's condition as its own heading. */}
+        {route.page !== 'overview' && (
+          <header className="header">
+            <h1>{route.service ?? meta.title}</h1>
+            <p>{meta.subtitle}</p>
+          </header>
         )}
+
+        {route.page === 'overview' && <OverviewPage />}
 
         {route.page === 'services' &&
           (route.service ? (
@@ -199,6 +136,16 @@ export function App() {
           <ChaosPage onSelectIncident={(incident) => go({ page: 'incidents', incident })} />
         )}
       </main>
+
+      <footer className="footer">
+        {config.data && (
+          <>
+            <span>Environment: {config.data.env}</span>
+            <span>Metrics every {config.data.scrape_interval_seconds}s</span>
+          </>
+        )}
+        <span>{live.eventsReceived.toLocaleString()} live events received</span>
+      </footer>
     </div>
   );
 }

@@ -2,14 +2,15 @@
  * One service in the health grid: status, the four numbers that matter, and a sparkline.
  *
  * Rendered as a button because clicking drills into the service. The status is conveyed
- * three ways (left border colour, badge text, and the reasons tooltip) so it survives
+ * three ways (border colour, badge text, and the reasons tooltip) so it survives
  * both colour-blindness and a screen reader.
  */
 
 import { Badge, Bar } from './primitives';
-import { Sparkline } from './charts';
+import { Sparkline } from './Sparkline';
 import { formatCompact, formatDuration, formatNumber, formatPercent, formatRelative } from '../lib/format';
-import { levelOf, statusLabel, statusTone } from '../lib/status';
+import { metricTone, readReason } from '../lib/health';
+import { statusLabel, statusTone } from '../lib/status';
 import type { ServiceHealth } from '../api/types';
 
 export function ServiceTile({
@@ -20,11 +21,8 @@ export function ServiceTile({
   onSelect?: (name: string) => void;
 }) {
   const tone = statusTone(service.status);
-  const errorTone = levelOf(service.error_ratio, 0.01, 0.05);
-  const latencyTone = levelOf(service.latency_p99_seconds, 1, 3);
-
-  const sparkColour =
-    tone === 'crit' ? '#f87171' : tone === 'warn' ? '#fbbf24' : tone === 'ok' ? '#34d399' : '#7c8aa5';
+  const errorTone = metricTone(service, 'error ratio');
+  const latencyTone = metricTone(service, 'p99 latency');
 
   return (
     <button
@@ -40,7 +38,7 @@ export function ServiceTile({
         </Badge>
       </div>
 
-      <Sparkline data={service.sparkline} colour={sparkColour} />
+      <Sparkline data={service.sparkline} tone={tone} />
 
       <div className="tile__metrics">
         <div>
@@ -49,13 +47,13 @@ export function ServiceTile({
         </div>
         <div>
           <div className="metric__label">Errors</div>
-          <div className={`metric__value${errorTone === 'ok' ? '' : ` metric__value--${errorTone}`}`}>
+          <div className={`metric__value${errorTone ? ` metric__value--${errorTone}` : ''}`}>
             {formatPercent(service.error_ratio, 2)}
           </div>
         </div>
         <div>
           <div className="metric__label">p99</div>
-          <div className={`metric__value${latencyTone === 'ok' ? '' : ` metric__value--${latencyTone}`}`}>
+          <div className={`metric__value${latencyTone ? ` metric__value--${latencyTone}` : ''}`}>
             {formatDuration(service.latency_p99_seconds)}
           </div>
         </div>
@@ -97,7 +95,7 @@ export function ServiceTile({
 
       {service.reasons.length > 0 && (
         <div style={{ fontSize: 11, color: `var(--${tone === 'crit' ? 'crit' : 'warn'})` }}>
-          {service.reasons[0]}
+          {readReason(service.reasons[0]!).text}
           {service.reasons.length > 1 && ` (+${service.reasons.length - 1} more)`}
         </div>
       )}
